@@ -112,7 +112,7 @@ export default function SubmitPlacePage() {
 
         <label>
           Photo
-          <input type="file" accept="image/*" onChange={handleImageSelect} disabled={uploading} />
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleImageSelect} disabled={uploading} />
         </label>
         {uploading && <p className="hint">Uploading...</p>}
         {imageError && <p className="error">{imageError}</p>}

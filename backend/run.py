@@ -1,7 +1,12 @@
+import os
+
 from app import create_app
 
 app = create_app()
 
 if __name__ == "__main__":
-
-    app.run(debug=True)
+    debug = os.getenv("FLASK_DEBUG", "").lower() in ("1", "true", "yes")
+    # Never enable the Werkzeug debugger unless explicitly requested for local work.
+    if os.getenv("FLASK_ENV") == "production" or os.getenv("RENDER"):
+        debug = False
+    app.run(debug=debug)

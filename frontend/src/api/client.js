@@ -21,7 +21,7 @@ async function request(path, options = {}) {
     headers,
   })
 
-  let data = null
+  let data
   try {
     // DELETE endpoints return 204 with an empty body, which has no valid JSON to parse
     data = await response.json()

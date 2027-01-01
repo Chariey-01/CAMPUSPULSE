@@ -1,10 +1,10 @@
-from flask import request
 from flask_restful import Resource
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
 from app.models import Category
 from app.utils.decorators import admin_required
+from app.utils.validation import require_json, clean_str, validate_https_url
 
 
 class CategoryListResource(Resource):
@@ -16,20 +16,26 @@ class CategoryListResource(Resource):
     # POST /api/categories - create a category (admin only)
     @admin_required
     def post(self):
-        data = request.get_json()
-        name = data.get("name")
+        data, error = require_json()
+        if error:
+            return error
 
+        name = clean_str(data.get("name"), 100)
         if not name:
             return {"error": "name is required"}, 400
 
         if Category.query.filter_by(name=name).first():
             return {"error": "category already exists"}, 409
 
+        hero_image, url_error = validate_https_url(data.get("hero_image"), "hero_image")
+        if url_error:
+            return {"error": url_error}, 400
+
         category = Category(
             name=name,
-            icon=data.get("icon"),
-            description=data.get("description"),
-            hero_image=data.get("hero_image"),
+            icon=clean_str(data.get("icon"), 255),
+            description=clean_str(data.get("description"), 2000),
+            hero_image=hero_image,
         )
         db.session.add(category)
         db.session.commit()
@@ -52,11 +58,25 @@ class CategoryResource(Resource):
         if category is None:
             return {"error": "category not found"}, 404
 
-        data = request.get_json()
-        category.name = data.get("name", category.name)
-        category.icon = data.get("icon", category.icon)
-        category.description = data.get("description", category.description)
-        category.hero_image = data.get("hero_image", category.hero_image)
+        data, error = require_json()
+        if error:
+            return error
+
+        if "name" in data:
+            name = clean_str(data.get("name"), 100)
+            if not name:
+                return {"error": "name is required"}, 400
+            category.name = name
+        if "icon" in data:
+            category.icon = clean_str(data.get("icon"), 255)
+        if "description" in data:
+            category.description = clean_str(data.get("description"), 2000)
+        if "hero_image" in data:
+            hero_image, url_error = validate_https_url(data.get("hero_image"), "hero_image")
+            if url_error:
+                return {"error": url_error}, 400
+            category.hero_image = hero_image
+
         db.session.commit()
 
         return category.to_dict(), 200

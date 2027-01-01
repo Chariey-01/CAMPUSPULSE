@@ -20,7 +20,7 @@ Content-Type: application/json
 
 {
   "username": "jane_doe",
-  "password": "password123"
+  "password": "{{SEED_STUDENT_PASSWORD}}"
 }
 
 ### Login as admin (copy access_token into @adminToken above)
@@ -29,7 +29,7 @@ Content-Type: application/json
 
 {
   "username": "admin",
-  "password": "admin123"
+  "password": "{{SEED_ADMIN_PASSWORD}}"
 }
 
 ### Me (protected)
