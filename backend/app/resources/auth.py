@@ -1,27 +1,39 @@
-from flask import request
 from flask_restful import Resource
 from flask_jwt_extended import create_access_token, jwt_required
 
-from app.extensions import db
+from app.extensions import db, limiter
 from app.models import User, Profile
 from app.utils.security import hash_password, verify_password
 from app.utils.decorators import get_current_user
+from app.utils.validation import (
+    require_json,
+    validate_username,
+    validate_email,
+    validate_password,
+)
 
 
 class RegisterResource(Resource):
     # POST /api/auth/register - create a new user + blank profile
+    decorators = [limiter.limit("10 per hour")]
+
     def post(self):
-        data = request.get_json()
+        data, error = require_json()
+        if error:
+            return error
 
-        username = data.get("username")
-        email = data.get("email")
+        username, username_error = validate_username(data.get("username"))
+        if username_error:
+            return {"error": username_error}, 400
+
+        email, email_error = validate_email(data.get("email"))
+        if email_error:
+            return {"error": email_error}, 400
+
         password = data.get("password")
-
-        if not username or not email or not password:
-            return {"error": "username, email, and password are required"}, 400
-
-        if len(password) < 6:
-            return {"error": "password must be at least 6 characters"}, 400
+        password_error = validate_password(password)
+        if password_error:
+            return {"error": password_error}, 400
 
         if User.query.filter_by(username=username).first():
             return {"error": "username already taken"}, 409
@@ -45,8 +57,12 @@ class RegisterResource(Resource):
 
 class LoginResource(Resource):
     # POST /api/auth/login - verify credentials, return a JWT
+    decorators = [limiter.limit("5 per minute")]
+
     def post(self):
-        data = request.get_json()
+        data, error = require_json()
+        if error:
+            return error
 
         username = data.get("username")
         password = data.get("password")
@@ -75,4 +91,6 @@ class MeResource(Resource):
     @jwt_required()
     def get(self):
         user = get_current_user()
+        if user is None:
+            return {"error": "user not found"}, 401
         return user.to_dict(), 200

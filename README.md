@@ -2,25 +2,24 @@
 
 > Discover. Connect. Explore.
 
-CampusPulse is a full-stack web application that helps students discover, review, and share useful places around campus — cafeterias, libraries, gyms, and more. Students can browse and search approved places, write reviews, bookmark favorites, and plan visits. Admins moderate the platform by approving or rejecting submitted places and managing categories.
+CampusPulse is a full-stack campus wayfinding app. Students can browse approved places, submit new ones for moderation, write reviews, bookmark favorites, and plan visits. Admins approve or reject submissions and manage categories.
 
-The backend is a Flask REST API (PostgreSQL, JWT authentication, role-based authorization). The frontend is a React single-page application built with Vite. The two are entirely separate applications that communicate only over HTTP — see [`INTEGRATION.md`](INTEGRATION.md) for a deep dive into exactly how they connect.
+The backend is a Flask REST API (PostgreSQL, JWT authentication, role-based authorization, signed Cloudinary uploads). The frontend is a React single-page application built with Vite. The two apps communicate over HTTP.
 
 ---
 
 ## Features
 
-- JWT authentication (register/login) with hashed passwords
-- Role-based authorization — student vs. admin
-- Browse, search, and filter places by category
-- Reviews and star ratings, with average rating shown per place
-- Bookmarks (save places for later)
-- Visit Plans (plan a visit, track status: Planned / Visited / Cancelled)
-- Admin moderation — approve or reject submitted places, manage categories
-- User profiles (bio, course, year of study, avatar, phone)
-- Pagination on place listings
-- Protected routes and role-gated pages on the frontend
-- Loading, error, and empty states on every data-driven page
+- JWT authentication (register/login) with scrypt password hashes
+- Role-based authorization for student and admin actions
+- Browse, search, filter, and paginate approved places
+- Place submission with admin approval
+- Reviews and star ratings, with average rating per place
+- Bookmarks and visit plans
+- User profiles
+- Signed direct-to-Cloudinary image uploads with type and size checks
+- Login rate limiting
+- Protected frontend routes and admin-only pages
 
 ---
 
@@ -28,86 +27,61 @@ The backend is a Flask REST API (PostgreSQL, JWT authentication, role-based auth
 
 ### Backend
 - Python, Flask, Flask-RESTful
-- Flask-SQLAlchemy (ORM)
-- Flask-Migrate (Alembic migrations)
-- Flask-JWT-Extended (authentication)
-- Flask-CORS
-- SQLAlchemy-Serializer
-- python-dotenv
-- Gunicorn (production server)
+- Flask-SQLAlchemy, Flask-Migrate
+- Flask-JWT-Extended
+- Flask-CORS, Flask-Limiter
+- Cloudinary (signed uploads)
+- Gunicorn
 
 ### Frontend
 - React + Vite
 - React Router
-- Fetch API (no Axios)
-- React Context API (auth state)
-- Plain CSS (Flexbox/Grid, no UI framework)
+- Fetch API
+- React Context API
+- Plain CSS
 
 ### Database
 - PostgreSQL
 
 ### Deployment
-- Backend + Database → Render
-- Frontend → Vercel
+- Backend + Database → Render (`render.yaml`)
+- Frontend → Vercel (`frontend/vercel.json`)
+
+This recovery branch does not deploy the app.
 
 ---
 
-## Database Design
-
-CampusPulse demonstrates all three relational database relationship types:
-
-**One-to-One**
-- `User` ↔ `Profile`
-
-**One-to-Many**
-- `Category` → `Places`
-- `User` → `Reviews`
-- `User` → submitted `Places`
-- `User` (admin) → approved `Places`
-
-**Many-to-Many** — implemented two different ways, deliberately:
-- `User` ↔ `Place` through **`VisitPlan`** — an **association object**, because it carries its own data (`status`, `planned_date`, `visited_at`, `notes`) beyond just the two foreign keys.
-- `User` ↔ `Place` through **`Bookmark`** — a plain join table, because a bookmark has no data of its own beyond "this user saved this place."
-
----
-
-## Folder Structure
+## Architecture
 
 ```
 CAMPUSPULSE/
 ├── backend/
-│   ├── app/
-│   │   ├── __init__.py        # application factory
-│   │   ├── config.py          # Config class, reads from .env
-│   │   ├── extensions.py      # db, migrate, jwt, cors, api instances
-│   │   ├── models/            # SQLAlchemy models (7 tables)
-│   │   ├── resources/         # Flask-RESTful API endpoints
-│   │   ├── services/          # business logic (e.g. review stats aggregation)
-│   │   └── utils/             # pagination, decorators, error handlers, password hashing
-│   ├── migrations/            # Alembic migration history
-│   ├── seed.py                # sample data script
-│   ├── run.py                 # entry point
-│   └── requirements.txt
+│   ├── app/                 # Flask application factory, models, resources
+│   ├── migrations/          # Alembic history
+│   ├── tests/               # pytest suite
+│   ├── seed.py              # local/demo data loader (env-gated)
+│   ├── run.py
+│   ├── requirements.txt
+│   └── requirements-dev.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── api/                # fetch-based API client
-│   │   ├── context/            # AuthContext
-│   │   ├── hooks/               # useAuth
-│   │   ├── components/          # Navbar, ProtectedRoute, PlaceCard, etc.
-│   │   ├── pages/                # one component per route
-│   │   ├── App.jsx               # routes
-│   │   └── main.jsx               # entry point
 │   ├── vercel.json
 │   └── package.json
+├── .github/workflows/ci.yml
 ├── render.yaml
 └── README.md
 ```
+
+The API owns authentication, authorization, validation, and persistence. The browser stores the access token in `localStorage` and sends it as `Authorization: Bearer <token>`. Image bytes never pass through Flask: the API issues a short-lived Cloudinary signature after checking file type and size, then the browser uploads directly to Cloudinary.
 
 ---
 
 ## Installation
 
-Clone the repo, then set up each half separately.
+```bash
+git clone <repo-url>
+cd CAMPUSPULSE
+```
 
 ### Backend
 
@@ -115,8 +89,10 @@ Clone the repo, then set up each half separately.
 cd backend
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
+
+`requirements.txt` is the production set. `requirements-dev.txt` adds pytest and pip-audit.
 
 ### Frontend
 
@@ -129,37 +105,45 @@ npm install
 
 ## Environment Variables
 
-Neither `.env` file is committed — copy the example file on each side and fill in real values.
+Neither `.env` file is committed. Copy the example files and fill in real values.
 
-### Backend — `backend/.env` (copy from `backend/.env.example`)
+### Backend — `backend/.env` (from `backend/.env.example`)
 
 ```
 FLASK_APP=run.py
 FLASK_ENV=development
 
-SECRET_KEY=your-secret-key
-JWT_SECRET_KEY=your-jwt-secret
+SECRET_KEY=replace-with-a-long-random-secret
+JWT_SECRET_KEY=replace-with-a-different-long-random-secret
+JWT_ACCESS_TOKEN_MINUTES=15
 
 DATABASE_URL=postgresql://username:password@localhost:5432/campuspulse_db
 
 FRONTEND_URL=http://localhost:5173
+
+CLOUDINARY_CLOUD_NAME=your-cloud-name
+CLOUDINARY_API_KEY=your-api-key
+CLOUDINARY_API_SECRET=your-api-secret
+
+SEED_ADMIN_PASSWORD=replace-with-a-local-admin-password
+SEED_STUDENT_PASSWORD=replace-with-a-local-student-password
 ```
 
-`FRONTEND_URL` controls CORS — it restricts which origin is allowed to call the API. Locally it can be left as-is; in production it must be set to your real Vercel URL.
+`FRONTEND_URL` is the CORS allow-list. In production it must be the real frontend origin.
 
-### Frontend — `frontend/.env` (copy from `frontend/.env.example`)
+Cloudinary credentials are required for image uploads. The API secret stays on the server.
+
+### Frontend — `frontend/.env` (from `frontend/.env.example`)
 
 ```
 VITE_API_URL=http://127.0.0.1:5000
 ```
 
-In production (Vercel), this is set in the project's dashboard instead of a committed file, pointing at your live Render backend URL.
+On Vercel, set `VITE_API_URL` to the live backend URL.
 
 ---
 
 ## Database Setup
-
-Create a local PostgreSQL database and a role for the app to use:
 
 ```bash
 sudo -u postgres psql
@@ -172,16 +156,11 @@ ALTER DATABASE campuspulse_db OWNER TO campuspulse_user;
 \q
 ```
 
-Then set `DATABASE_URL` in `backend/.env` to match, e.g.:
-```
-DATABASE_URL=postgresql://campuspulse_user:yourpassword@localhost:5432/campuspulse_db
-```
+Set `DATABASE_URL` to match.
 
 ---
 
 ## Migrations
-
-Schema changes are tracked with Flask-Migrate (Alembic), not `db.create_all()` — this keeps the database schema versioned and reproducible, including in production.
 
 ```bash
 cd backend
@@ -189,31 +168,25 @@ source .venv/bin/activate
 flask db upgrade
 ```
 
-This creates all 7 tables (`users`, `profiles`, `categories`, `places`, `reviews`, `visit_plans`, `bookmarks`) plus their foreign keys and constraints. If you change a model later, generate a new migration with:
-```bash
-flask db migrate -m "describe the change"
-flask db upgrade
-```
-
 ---
 
 ## Seeding
 
-Populate the database with sample data for testing:
+Seeding is for local or explicitly allowed demo environments. It is refused when `FLASK_ENV=production` or `RENDER` is set, unless `ALLOW_SEED=true`.
+
+Set demo passwords in the environment; they are not stored in this repository:
 
 ```bash
+export SEED_ADMIN_PASSWORD='choose-a-local-admin-password'
+export SEED_STUDENT_PASSWORD='choose-a-local-student-password'
 python seed.py
 ```
 
-This creates:
+The script creates admin users `admin` and `superadmin`, plus student users `jane_doe`, `john_smith`, `alice_wanjiru`, `brian_kiptoo`, `faith_njeri`, `kevin_otieno`, `grace_cherono`, and `daniel_kamau`. Admin accounts use `SEED_ADMIN_PASSWORD`. Student accounts use `SEED_STUDENT_PASSWORD`. Both values must be at least 8 characters.
 
-| Username | Password | Role |
-|---|---|---|
-| `admin` | `admin123` | admin |
-| `superadmin` | `password123` | admin |
-| `jane_doe`, `john_smith`, `alice_wanjiru`, `brian_kiptoo`, `faith_njeri`, `kevin_otieno`, `grace_cherono`, `daniel_kamau` | `password123` | student |
+The seed also loads categories, places, reviews, visit plans, and bookmarks. Re-running `seed.py` clears existing rows first.
 
-...plus 8 categories, 24 places (20 approved, 3 pending, 1 rejected), 40 reviews, 20 visit plans, and 22 bookmarks — enough data to demonstrate pagination, search, filtering, and the review aggregation query meaningfully rather than on a handful of rows. Running `seed.py` again clears existing data first, so it's safe to re-run any time.
+If this project was previously seeded with published demo passwords, rotate those accounts in any live database. This recovery does not rotate production credentials.
 
 ---
 
@@ -225,7 +198,7 @@ source .venv/bin/activate
 python run.py
 ```
 
-Runs at `http://127.0.0.1:5000`. Visit it directly for a welcome message, or `http://127.0.0.1:5000/api/categories` to confirm seeded data is reachable.
+The API listens on `http://127.0.0.1:5000`. Debug mode stays off unless `FLASK_DEBUG=1` is set for local work.
 
 ---
 
@@ -236,17 +209,37 @@ cd frontend
 npm run dev
 ```
 
-Runs at `http://localhost:5173`. The backend must be running for any page beyond the static shell to work.
+The UI listens on `http://localhost:5173`.
+
+---
+
+## Tests
+
+One command per side:
+
+```bash
+# Backend API tests (from backend/, with the virtualenv active)
+pytest
+
+# Frontend smoke tests (from frontend/)
+npm test
+```
+
+The backend suite covers registration and login, JWT expiry, role checks including forbidden cases, place/category/review/bookmark/visit-plan/profile CRUD, upload signature validation with Cloudinary mocked, and common validation errors. It uses an in-memory SQLite database and does not need Cloudinary or PostgreSQL.
+
+The frontend smoke test renders the signed-out shell and checks client-side image validation.
+
+CI runs both suites, the frontend production build, pip-audit, and npm audit.
 
 ---
 
 ## API Endpoints
 
-All routes are prefixed `/api`, return JSON, and errors follow the shape `{"error": "message"}`.
+All routes are prefixed `/api`, return JSON, and errors follow `{"error": "message"}`.
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| POST | `/auth/register` | — | Create an account |
+| POST | `/auth/register` | — | Create a student account |
 | POST | `/auth/login` | — | Log in, returns a JWT |
 | GET | `/auth/me` | Required | Current user's data |
 | GET | `/categories` | — | List categories |
@@ -254,52 +247,64 @@ All routes are prefixed `/api`, return JSON, and errors follow the shape `{"erro
 | GET | `/categories/:id` | — | Get one category |
 | PUT | `/categories/:id` | Admin | Update a category |
 | DELETE | `/categories/:id` | Admin | Delete a category |
-| GET | `/places` | — | List approved places (supports `page`, `per_page`, `category_id`, `search`) |
-| POST | `/places` | Required | Submit a new place (status: Pending) |
-| GET | `/places/:id` | — | Get one place, with review stats |
+| GET | `/places` | — | List approved places (`page`, `per_page`, `category_id`, `search`) |
+| POST | `/places` | Required | Submit a place (status: Pending) |
+| GET | `/places/:id` | Optional | Approved places are public; pending/rejected are owner/admin only |
 | PUT | `/places/:id` | Owner/Admin | Update a place |
 | DELETE | `/places/:id` | Owner/Admin | Delete a place |
 | GET | `/places/mine` | Required | Places you submitted |
-| GET | `/places/pending` | Admin | Pending submissions queue |
+| GET | `/places/pending` | Admin | Pending submissions |
 | POST | `/places/:id/approve` | Admin | Approve a place |
 | POST | `/places/:id/reject` | Admin | Reject a place |
-| GET | `/places/:id/reviews` | — | List reviews for a place |
+| GET | `/places/:id/reviews` | — | List reviews for an approved place |
 | POST | `/places/:id/reviews` | Required | Post a review (rating 1–5) |
 | PUT | `/reviews/:id` | Owner | Edit your review |
 | DELETE | `/reviews/:id` | Owner/Admin | Delete a review |
 | GET | `/visit-plans` | Required | Your visit plans |
 | POST | `/visit-plans` | Required | Create a visit plan |
 | PUT | `/visit-plans/:id` | Owner | Update status/notes |
-| DELETE | `/visit-plans/:id` | Owner | Cancel a visit plan |
+| DELETE | `/visit-plans/:id` | Owner | Delete a visit plan |
 | GET | `/bookmarks` | Required | Your bookmarks |
 | POST | `/bookmarks` | Required | Bookmark a place |
 | DELETE | `/bookmarks/:id` | Owner | Remove a bookmark |
 | GET | `/profile` | Required | Your profile |
 | PUT | `/profile` | Required | Update your profile |
+| POST | `/uploads/signature` | Required | Signed Cloudinary upload params after type/size checks |
+
+---
+
+## Security notes
+
+- Access tokens expire after 15 minutes. There is no refresh-token flow yet.
+- Login is limited to 5 requests per minute per client address.
+- Passwords are stored with Werkzeug scrypt hashes.
+- Production requires `SECRET_KEY`, `JWT_SECRET_KEY`, `DATABASE_URL`, and `FRONTEND_URL`.
+- `python run.py` does not enable the debugger unless `FLASK_DEBUG` is set, and never in production.
+- Seed demo accounts cannot be created in production unless `ALLOW_SEED=true`.
 
 ---
 
 ## Deployment
 
-**Backend (Render):** `render.yaml` at the repo root defines the web service and PostgreSQL database. Connect the GitHub repo on Render, let it detect the Blueprint, and set `SECRET_KEY`/`JWT_SECRET_KEY` (auto-generated) and `FRONTEND_URL` (your Vercel URL) as environment variables. The start command runs `flask db upgrade` before starting the server, so migrations apply automatically on every deploy.
+**Backend (Render):** `render.yaml` defines the web service and PostgreSQL database. Set `FRONTEND_URL` and the Cloudinary variables in the Render dashboard. The start command runs `flask db upgrade` before Gunicorn.
 
-**Frontend (Vercel):** set the **Root Directory** to `frontend`, and add an environment variable `VITE_API_URL` pointing at your live Render backend URL. `frontend/vercel.json` adds the rewrite rule React Router needs so page refreshes on routes like `/places/5` don't 404.
+**Frontend (Vercel):** set the root directory to `frontend` and `VITE_API_URL` to the backend URL. `frontend/vercel.json` rewrites SPA routes to `index.html`.
 
-Deploy the backend first (you need its URL for the frontend's env var), then the frontend, then go back and set `FRONTEND_URL` on the backend to the frontend's real URL and redeploy.
+Do not run `seed.py` against production unless you intentionally set `ALLOW_SEED=true` and unique seed passwords.
 
 ---
 
-## Future Enhancements
+## Current status
 
-- JWT refresh tokens (access tokens currently expire after 15 minutes with no renewal flow)
-- Rate limiting on authentication endpoints
-- A dedicated "is this place bookmarked" endpoint instead of checking client-side over the full list
-- Automated test suite
-- Image upload instead of raw image URLs
+Implemented and covered by automated tests: auth, roles, core CRUD, reviews, upload validation, CI.
+
+Still open:
+- JWT refresh tokens
+- Live Cloudinary upload verification (needs real Cloudinary credentials)
+- A dedicated "is this place bookmarked" endpoint
 
 ---
 
 ## Contributors
 
 - **Charity Jepkoech** — full-stack development student
-

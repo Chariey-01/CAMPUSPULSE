@@ -1,9 +1,41 @@
-from datetime import datetime, timedelta
+import os
+from datetime import datetime, timedelta, timezone
 
 from app import create_app
 from app.extensions import db
 from app.models import User, Profile, Category, Place, Review, VisitPlan, Bookmark
 from app.utils.security import hash_password
+from app.utils.validation import validate_password
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def seed_allowed():
+    if os.getenv("ALLOW_SEED", "").lower() in ("1", "true", "yes"):
+        return True
+    if os.getenv("FLASK_ENV") == "production" or os.getenv("RENDER"):
+        return False
+    return True
+
+
+def _require_seed_passwords():
+    admin_password = os.getenv("SEED_ADMIN_PASSWORD")
+    student_password = os.getenv("SEED_STUDENT_PASSWORD")
+    if not admin_password or not student_password:
+        raise SystemExit(
+            "Set SEED_ADMIN_PASSWORD and SEED_STUDENT_PASSWORD before seeding. "
+            "Demo passwords are not stored in source control."
+        )
+    for label, password in (
+        ("SEED_ADMIN_PASSWORD", admin_password),
+        ("SEED_STUDENT_PASSWORD", student_password),
+    ):
+        error = validate_password(password)
+        if error:
+            raise SystemExit(f"{label}: {error}")
+    return admin_password, student_password
 
 
 def clear_data():
@@ -50,17 +82,18 @@ CATEGORY_DATA = [
 ]
 
 USER_DATA = [
-    # username, email, password, role, bio, course, year_of_study
-    ("admin", "admin@campuspulse.com", "admin123", "admin", "System administrator", "N/A", 0),
-    ("superadmin", "superadmin@campuspulse.com", "password123", "admin", "Platform manager", "N/A", 0),
-    ("jane_doe", "jane@campuspulse.com", "password123", "student", "Loves quiet study spaces.", "Computer Science", 2),
-    ("john_smith", "john@campuspulse.com", "password123", "student", "Gym enthusiast.", "Business", 3),
-    ("alice_wanjiru", "alice@campuspulse.com", "password123", "student", "Enjoys coffee shops.", "Software Engineering", 1),
-    ("brian_kiptoo", "brian@campuspulse.com", "password123", "student", "Football fan.", "Mechanical Engineering", 4),
-    ("faith_njeri", "faith@campuspulse.com", "password123", "student", "Always at the library.", "Nursing", 2),
-    ("kevin_otieno", "kevin@campuspulse.com", "password123", "student", "Photography lover.", "Information Technology", 3),
-    ("grace_cherono", "grace@campuspulse.com", "password123", "student", "Bookworm.", "Education", 1),
-    ("daniel_kamau", "daniel@campuspulse.com", "password123", "student", "Sketches campus buildings.", "Architecture", 4),
+    # username, email, role, bio, course, year_of_study
+    # Passwords come from SEED_ADMIN_PASSWORD / SEED_STUDENT_PASSWORD at runtime.
+    ("admin", "admin@campuspulse.com", "admin", "System administrator", "N/A", 0),
+    ("superadmin", "superadmin@campuspulse.com", "admin", "Platform manager", "N/A", 0),
+    ("jane_doe", "jane@campuspulse.com", "student", "Loves quiet study spaces.", "Computer Science", 2),
+    ("john_smith", "john@campuspulse.com", "student", "Gym enthusiast.", "Business", 3),
+    ("alice_wanjiru", "alice@campuspulse.com", "student", "Enjoys coffee shops.", "Software Engineering", 1),
+    ("brian_kiptoo", "brian@campuspulse.com", "student", "Football fan.", "Mechanical Engineering", 4),
+    ("faith_njeri", "faith@campuspulse.com", "student", "Always at the library.", "Nursing", 2),
+    ("kevin_otieno", "kevin@campuspulse.com", "student", "Photography lover.", "Information Technology", 3),
+    ("grace_cherono", "grace@campuspulse.com", "student", "Bookworm.", "Education", 1),
+    ("daniel_kamau", "daniel@campuspulse.com", "student", "Sketches campus buildings.", "Architecture", 4),
 ]
 
 # Place-level photos are deliberately different shots from their category's
@@ -287,6 +320,12 @@ BOOKMARK_DATA = [
 
 
 def seed_data():
+    if not seed_allowed():
+        raise SystemExit(
+            "Seeding is disabled in production. Set ALLOW_SEED=true only for a one-off demo environment."
+        )
+
+    admin_password, student_password = _require_seed_passwords()
     app = create_app()
 
     with app.app_context():
@@ -303,7 +342,8 @@ def seed_data():
 
         print("Seeding users and profiles...")
         users = {}
-        for username, email, password, role, bio, course, year in USER_DATA:
+        for username, email, role, bio, course, year in USER_DATA:
+            password = admin_password if role == "admin" else student_password
             user = User(username=username, email=email, password_hash=hash_password(password), role=role)
             db.session.add(user)
             db.session.flush()  # assigns user.id without committing yet
@@ -325,7 +365,7 @@ def seed_data():
                 submitted_by=users[submitted_by].id,
                 status=status,
                 approved_by=admin.id if status in ("Approved", "Rejected") else None,
-                approved_at=datetime.utcnow() if status in ("Approved", "Rejected") else None,
+                approved_at=_utcnow() if status in ("Approved", "Rejected") else None,
             )
             db.session.add(place)
             places[name] = place
@@ -347,8 +387,8 @@ def seed_data():
                 user_id=users[username].id,
                 place_id=places[place_name].id,
                 status=status,
-                planned_date=datetime.utcnow() + timedelta(days=3) if status == "Planned" else None,
-                visited_at=datetime.utcnow() if status == "Visited" else None,
+                planned_date=_utcnow() + timedelta(days=3) if status == "Planned" else None,
+                visited_at=_utcnow() if status == "Visited" else None,
             ))
         db.session.commit()
 
